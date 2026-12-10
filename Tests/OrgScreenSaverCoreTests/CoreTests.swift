@@ -46,6 +46,9 @@ final class KeyClassifierTests: XCTestCase {
     func testEscapeOnlyUnlocksInTestMode() {
         XCTAssertEqual(KeyClassifier.classify(key(53), locked: true, testMode: true).action, .escapeUnlock)
         XCTAssertEqual(KeyClassifier.classify(key(53), locked: true, testMode: false),
+                       KeyDecision(action: .refocusCover, snapshot: true))
+        // Esc with a modifier (e.g. Cmd+Opt+Esc) is not the recovery key.
+        XCTAssertEqual(KeyClassifier.classify(key(53, cmd: true), locked: true, testMode: false),
                        KeyDecision(action: .drop, snapshot: true))
     }
 

@@ -33,6 +33,8 @@ public enum KeyAction: Equatable {
     case digit(Int)
     case backspace
     case escapeUnlock
+    /// Esc outside test mode: bring the cover back to the front and give it keyboard focus.
+    case refocusCover
 }
 
 public struct KeyDecision: Equatable {
@@ -88,6 +90,10 @@ public enum KeyClassifier {
             }
             if testMode && input.keyCode == escapeKeyCode {
                 return KeyDecision(action: .escapeUnlock, snapshot: false)
+            }
+            if !hasModifier && input.keyCode == escapeKeyCode {
+                // Recovery path if the cover ever loses focus. Still counts as a foreign key (snapshot + Touch ID re-prompt).
+                return KeyDecision(action: .refocusCover, snapshot: true)
             }
             if input.keyCode == backspaceKeyCode && !hasModifier {
                 return KeyDecision(action: .backspace, snapshot: true)

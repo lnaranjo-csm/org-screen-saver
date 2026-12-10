@@ -2,7 +2,7 @@
 
 A macOS menu bar app that covers your screen while you step away, **without locking your Mac**. Your apps, calls, downloads and Omni-Channel status keep running. Only the screen and the keyboard are taken over. The app never changes any status (Slack, Omni-Channel or otherwise).
 
-> **Status: v1.5.0.** It compiles, the core logic has unit tests, and the app launches. The lock behavior itself (key blocking, force-quit blocking, Touch ID on the cover) is still being verified on real sessions. Work through [docs/TEST-CHECKLIST.md](docs/TEST-CHECKLIST.md) before relying on it, and keep test mode on while you do (see below). See [What's new](#whats-new) for recent changes.
+> **Status: v1.6.0.** It compiles, the core logic has unit tests, and the app launches. The lock behavior itself (key blocking, force-quit blocking, Touch ID on the cover) is still being verified on real sessions. Work through [docs/TEST-CHECKLIST.md](docs/TEST-CHECKLIST.md) before relying on it, and keep test mode on while you do (see below). See [What's new](#whats-new) for recent changes.
 
 ## What it does
 
@@ -18,6 +18,12 @@ A macOS menu bar app that covers your screen while you step away, **without lock
 - Logs everything it does (locks, unlocks, settings changes, permission problems) to a file.
 
 ## What's new
+
+**1.6.0**
+- **Esc brings the cover back.** If the cover ever loses focus while locked (for example after Alt+Tab, or when the Touch ID dialog closes and macOS hands focus to the app you were using), pressing **Esc** now takes focus back and restarts the Touch ID prompt, so the Mac can no longer end up stuck behind a cover that ignores you. Esc with a modifier (such as Cmd+Opt+Esc) is still ignored, and in test mode Esc still unlocks. macOS 14 and later often ignores a background app's request to activate itself, so if that happens the app asks Launch Services to activate it instead.
+- **Automatic focus recovery.** The cover now retakes focus on its own: after a display change, screen wake or system wake (closing and opening the lid), and through a watchdog that refocuses the cover if it has not been the key window for 2 seconds. The watchdog leaves the system Touch ID dialog alone, since that dialog legitimately holds focus while it is showing. Esc stays available as a manual fallback.
+- **Touch ID retries.** After Touch ID fails (for example "Biometric accessory is disconnected" while the lid is closed), the app now starts a new prompt every few seconds, so your finger works as soon as the sensor is back instead of needing a key press first. It also retries 2, 5 and 10 seconds after a display change or wake. The repeated error is written to the log once, then at most every 30 seconds.
+- **Auto-unlock timeout for testing.** New setting in Settings > General: *Unlock automatically after a timeout (for testing)*, with a 1 to 240 minute stepper (default 5 minutes, off by default). It starts when the cover appears and unlocks with the log reason `auto-unlock timeout`. If test mode is also on, the shorter of the two timeouts applies.
 
 **1.5.0**
 - **Fixed Touch ID stopping after a display is connected or disconnected while locked.** macOS could silently drop the pending Touch ID request when the display setup changed, and the app then never asked again, so the cover could only be left by killing the app. The prompt is now restarted after every display change, and a prompt that gives no result for 15 seconds is restarted automatically.
@@ -111,7 +117,7 @@ Lock In... adds a one-time schedule for 5, 15, 30 or 60 minutes from now. It app
 Settings has four tabs: General, Security, Schedule and Proximity.
 
 - **General:** one scrolling page with these sections:
-  - *General:* launch at login, keep display awake, cover background (desktop wallpaper, or a custom image or video), optional **message** on the cover (empty by default).
+  - *General:* launch at login, keep display awake, optional auto-unlock timeout for testing, cover background (desktop wallpaper, or a custom image or video), optional **message** on the cover (empty by default).
   - *Permissions:* live status (checked every second) and a Grant button for Accessibility and Camera, plus Touch ID availability. Grant permissions here before locking: a macOS prompt that appears under the cover cannot be answered.
   - *Shortcut:* an optional global shortcut to start the screen saver. **Off by default.** It must include Control, Option or Command.
   - *Updates:* current version, automatic check on/off, check now, install updates from GitHub releases. "Check for Updates..." in the menu jumps straight to this section.
@@ -122,7 +128,9 @@ Settings has four tabs: General, Security, Schedule and Proximity.
 
 ### Unlocking
 
-Touch ID is offered automatically when the cover appears, again after any key press, and again after a display is connected or disconnected. If you use a PIN, just type it (there is no text box; dots fill as you type).
+Touch ID is offered automatically when the cover appears, again after any key press, again after a display is connected or disconnected or the Mac wakes, and every few seconds if the previous attempt failed.
+
+**If the cover loses focus, press Esc.** It brings the cover back to the front and restarts the Touch ID prompt. The app also does this automatically after display changes and wake, and a watchdog refocuses the cover after 2 seconds without focus. If you use a PIN, just type it (there is no text box; dots fill as you type).
 
 - Wrong PIN: the dots shake and clear. After 3 wrong tries there is a 30-second wait, from the 6th a 5-minute wait.
 - With a recovery code enabled, a wrong 4-digit entry stays pending until 8 digits are typed or 4 seconds pass.
@@ -198,7 +206,8 @@ Maintainers: see [docs/RELEASING.md](docs/RELEASING.md).
 | App crashes when the cover starts | Update to 1.1.0 or later (fixes a `CoverWindow` initializer crash). Crash reports are in `~/Library/Logs/DiagnosticReports` |
 | `0 valid identities` when signing | Install Apple's WWDR G3 intermediate certificate (see [Signing and permissions](#signing-and-permissions)) |
 | No snapshots | Grant Camera permission; check the log for "snapshot" lines |
-| Touch ID does nothing on the cover | Check the log for "Touch ID not accepted" or "Touch ID prompt had no result; restarting it"; press any key to ask again, and set a PIN as a fallback. Update to 1.5.0 or later if it stops after plugging in a display |
+| Touch ID does nothing on the cover | Check the log for "Touch ID not accepted" or "Touch ID prompt had no result; restarting it"; press any key to ask again, and set a PIN as a fallback. Press Esc to refocus the cover and restart the prompt. Update to 1.6.0 or later: it retries automatically after a failure, and 1.5.0 fixed it stopping after plugging in a display. With the lid closed and no external Touch ID keyboard, the sensor is unavailable |
+| Cover loses focus (for example after Alt+Tab or closing the lid) | Press Esc. Update to 1.6.0 or later to recover automatically. The log shows `cover not focused` and `refocused the cover` lines |
 | Cover froze while locked | Update to 1.5.0 or later: the guard force-quits a frozen app after 15 s and relaunches it locked (look for `app unresponsive` in the log) |
 | Stuck and cannot unlock | From another Mac via SSH: `pkill -f OrgScreenSaver`. Last resort: hold the power button |
 

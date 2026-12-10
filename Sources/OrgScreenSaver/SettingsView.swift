@@ -87,6 +87,11 @@ struct GeneralTab: View {
                     Toggle("Launch at login", isOn: $launchAtLogin)
                         .onChange(of: launchAtLogin) { LaunchAtLogin.set($0) }
                     Toggle("Keep the display awake while active", isOn: $s.keepDisplayAwake)
+                    Toggle("Unlock automatically after a timeout (for testing)", isOn: $s.autoUnlockEnabled)
+                    if s.autoUnlockEnabled {
+                        Stepper("Unlock after \(s.autoUnlockMinutes) minute\(s.autoUnlockMinutes == 1 ? "" : "s")",
+                                value: $s.autoUnlockMinutes, in: 1...240)
+                    }
                     HStack {
                         Text("Cover background")
                         Spacer()

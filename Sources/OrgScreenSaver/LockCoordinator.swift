@@ -30,6 +30,14 @@ final class LockCoordinator {
     private var lockedAt = Date()
     private var screenObserver: NSObjectProtocol?
     private var screenDebounce: DispatchWorkItem?
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var unfocusedTicks = 0
+    private var lastBioError = ""
+    private var lastBioErrorLogged = Date.distantPast
+    private var lastBioFailureAt = Date.distantPast
+    /// The system Touch ID dialog. It legitimately becomes the frontmost app while it is showing.
+    private static let touchIDDialogBundleID = "com.apple.LocalAuthentication.UIAgent"
+    private var lastAutoRefocus = Date.distantPast
 
     private init() {
         tap.isLocked = { [weak self] in self?.isLocked ?? false }
@@ -86,6 +94,13 @@ final class LockCoordinator {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.screensChanged()
         }
+        let wsnc = NSWorkspace.shared.notificationCenter
+        wakeObservers = [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification].map { name in
+            wsnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.autoRecover(reason: "display/system wake")
+            }
+        }
+        unfocusedTicks = 0
         refreshCovers()
         promptBiometrics()
         log("lock", "LOCKED (testMode: \(testMode), touchID: \(Auth.touchIDActive), pin: \(Auth.pinActive), displays: \(covers.count))")
@@ -109,6 +124,8 @@ final class LockCoordinator {
         statusTimer?.invalidate(); statusTimer = nil
         testTimer?.invalidate(); testTimer = nil
         if let o = screenObserver { NotificationCenter.default.removeObserver(o); screenObserver = nil }
+        wakeObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        wakeObservers.removeAll()
         screenDebounce?.cancel(); screenDebounce = nil
         showCursor()
         NSApp.presentationOptions = []
@@ -157,7 +174,7 @@ final class LockCoordinator {
             log("lock", "display configuration changed; updating covers (\(NSScreen.screens.count))")
             self.buildCovers()
             self.refreshCovers()
-            self.promptBiometrics(force: true)
+            self.autoRecover(reason: "display change")
         }
         screenDebounce = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: work)
@@ -209,9 +226,83 @@ final class LockCoordinator {
         case .digit(let d): appendDigit(d)
         case .backspace: clearBuffer(countAsAttempt: true)
         case .escapeUnlock: unlock(reason: "ESC (test mode)")
+        case .refocusCover: refocusCover()
         case .pass, .drop: break
         }
         if decision.snapshot { promptBiometrics() }
+    }
+
+    /// Esc recovery (manual): the cover can lose key/active status for reasons outside our control. The event tap
+    /// still sees keys then, so use it to take focus back instead of leaving the Mac unusable.
+    private func refocusCover() {
+        recoverFocus(reason: "ESC", restartTouchID: true)
+    }
+
+    /// Automatic recovery after a lid close/open, display change or wake: take focus back and keep retrying Touch ID,
+    /// because the sensor can need a few seconds to come back (it reports "accessory disconnected" until then).
+    private func autoRecover(reason: String) {
+        guard isLocked else { return }
+        log("lock", "auto-recover after \(reason)")
+        recoverFocus(reason: reason, restartTouchID: true)
+        for delay in [2.0, 5.0, 10.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                // Non-forced: only starts a prompt if the previous one already failed or stalled.
+                self?.promptBiometrics()
+            }
+        }
+    }
+
+    /// Failsafe: if the cover has not been the key window for a couple of seconds, take focus back.
+    private func focusWatchdog() {
+        // The Touch ID dialog being in front is normal, not a lost-focus situation.
+        guard !coverHasFocus, !touchIDDialogFrontmost else { unfocusedTicks = 0; return }
+        unfocusedTicks += 1
+        guard unfocusedTicks >= 2, Date().timeIntervalSince(lastAutoRefocus) > 5 else { return }
+        lastAutoRefocus = Date()
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"
+        log("lock", "cover not focused for \(unfocusedTicks)s (frontmost: \(front)); refocusing")
+        // Touch ID is not force-restarted here: its system dialog may legitimately hold focus, and restarting it
+        // in a loop would prevent unlocking. Display changes, wake and Esc restart it explicitly.
+        recoverFocus(reason: "watchdog", restartTouchID: false)
+    }
+
+    private func recoverFocus(reason: String, restartTouchID: Bool) {
+        raiseCovers()
+        // Activation is asynchronous and macOS 14+ often ignores `activate(ignoringOtherApps:)` from a background
+        // app, so check shortly after and escalate to a launch-services "open", which reliably activates the app.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.isLocked else { return }
+            if self.coverHasFocus || self.touchIDDialogFrontmost {
+                log("lock", "\(reason): cover has focus (or the Touch ID dialog does)")
+                // The Touch ID dialog is a separate system UI that can be orphaned by the focus change; replace it.
+                if restartTouchID { self.promptBiometrics(force: true) }
+                return
+            }
+            log("lock", "\(reason): activate() was ignored; asking Launch Services to activate the app")
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg) { _, error in
+                DispatchQueue.main.async {
+                    guard self.isLocked else { return }
+                    self.raiseCovers()
+                    let ok = self.coverHasFocus || self.touchIDDialogFrontmost
+                    log("lock", ok ? "\(reason): refocused the cover (via Launch Services)"
+                                   : "\(reason): refocus FAILED\(error.map { ": \($0.localizedDescription)" } ?? "")")
+                    if restartTouchID { self.promptBiometrics(force: true) }
+                }
+            }
+        }
+    }
+
+    private var coverHasFocus: Bool { NSApp.isActive && covers.first?.isKeyWindow == true }
+    private var touchIDDialogFrontmost: Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.touchIDDialogBundleID
+    }
+
+    private func raiseCovers() {
+        NSApp.activate(ignoringOtherApps: true)
+        covers.forEach { $0.orderFrontRegardless() }
+        covers.first?.makeKeyAndOrderFront(nil)
     }
 
     private func handleFallback(_ event: NSEvent) {
@@ -294,7 +385,14 @@ final class LockCoordinator {
             if ok {
                 self.unlock(reason: "Touch ID")
             } else {
-                log("security", "Touch ID not accepted: \(error ?? "unknown")")
+                self.lastBioFailureAt = Date()
+                let msg = error ?? "unknown"
+                // Retries repeat the same error every few seconds; log it once, then again at most every 30 s.
+                if msg != self.lastBioError || Date().timeIntervalSince(self.lastBioErrorLogged) > 30 {
+                    log("security", "Touch ID not accepted: \(msg)")
+                    self.lastBioError = msg
+                    self.lastBioErrorLogged = Date()
+                }
             }
         }
     }
@@ -305,15 +403,27 @@ final class LockCoordinator {
         statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, self.isLocked else { return }
             Heartbeat.beat()
-            if self.bioInFlight { self.promptBiometrics() } // only recovers a prompt stalled >15s
+            if self.bioInFlight {
+                self.promptBiometrics() // only recovers a prompt stalled >15s
+            } else if Auth.touchIDActive, Date().timeIntervalSince(self.lastBioFailureAt) > 2 {
+                // The last prompt failed (sensor disconnected, cancelled, ...). Keep trying so a finger works the
+                // moment the sensor is back, instead of needing a key press to start a new prompt.
+                self.promptBiometrics()
+            }
             self.tap.reenableIfNeeded()
+            self.focusWatchdog()
             self.ensureGuardAlive()
             self.refreshCovers()
         }
-        if testMode {
-            let secs = TimeInterval(config.testAutoUnlockMinutes * 60)
+        // The earlier of the test-mode timeout and the Settings timeout wins.
+        var minutes: [Int] = []
+        if testMode { minutes.append(config.testAutoUnlockMinutes) }
+        if settings.autoUnlockEnabled { minutes.append(max(1, settings.autoUnlockMinutes)) }
+        if let m = minutes.min() {
+            let secs = TimeInterval(m * 60)
+            log("lock", "auto-unlock timer set for \(m) min")
             testTimer = Timer.scheduledTimer(withTimeInterval: secs, repeats: false) { [weak self] _ in
-                self?.unlock(reason: "test-mode auto unlock")
+                self?.unlock(reason: "auto-unlock timeout")
             }
         }
     }

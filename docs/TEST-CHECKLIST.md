@@ -26,6 +26,15 @@ Record pass/fail and any log lines for each failure.
 - [ ] Touch ID prompt appears on its own, and is **visible above the cover** (key risk)
 - [ ] Touch ID unlock works
 - [ ] PIN unlock works (set a PIN first), wrong PIN shakes, 3 wrong tries gives the 30 s wait
+- [ ] Settings > General > auto-unlock timeout: with it on at 1 minute, the cover unlocks by itself after 1 minute and the log shows `auto-unlock timeout`
+
+### Focus recovery (1.6.0)
+- [ ] Lock, press Alt+Tab, then press Esc: the log shows `ESC: refocused the cover` and Touch ID unlocks within a second or two
+- [ ] Lock and wait: if focus is lost, the log shows `cover not focused for 2s` then `watchdog: ...` within a few seconds, without pressing anything
+- [ ] The watchdog does not fire while the Touch ID dialog is showing (`com.apple.LocalAuthentication.UIAgent` is never logged as the frontmost app when it refocuses)
+- [ ] Lock, close the lid for a few seconds, open it: the log shows `auto-recover after ...` and Touch ID works without pressing Esc
+- [ ] After a `Biometric accessory is disconnected` error, a finger works as soon as the sensor is back (no key press needed)
+- [ ] Cmd+Opt+Esc does nothing (Esc with a modifier is not the recovery key)
 
 ## 3. Blocking (all of these must do nothing while locked)
 - [ ] Cmd+Tab, Cmd+Space, Cmd+Q, Cmd+W, Cmd+M, Cmd+H

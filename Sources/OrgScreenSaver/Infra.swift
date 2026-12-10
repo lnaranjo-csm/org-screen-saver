@@ -72,6 +72,8 @@ final class Settings: ObservableObject {
     @Published var snapshotEnabled: Bool { didSet { changed("snapshotEnabled", snapshotEnabled, oldValue) } }
     @Published var snapshotRetentionDays: Int { didSet { changed("snapshotRetentionDays", snapshotRetentionDays, oldValue) } }
     @Published var keepDisplayAwake: Bool { didSet { changed("keepDisplayAwake", keepDisplayAwake, oldValue) } }
+    @Published var autoUnlockEnabled: Bool { didSet { changed("autoUnlockEnabled", autoUnlockEnabled, oldValue) } }
+    @Published var autoUnlockMinutes: Int { didSet { changed("autoUnlockMinutes", autoUnlockMinutes, oldValue) } }
     @Published var customBackgroundPath: String { didSet { changed("customBackgroundPath", customBackgroundPath, oldValue) } }
     @Published var hotkeyEnabled: Bool { didSet { changed("hotkeyEnabled", hotkeyEnabled, oldValue) } }
     @Published var hotkeyKeyCode: Int { didSet { changed("hotkeyKeyCode", hotkeyKeyCode, oldValue) } }
@@ -93,6 +95,8 @@ final class Settings: ObservableObject {
         snapshotEnabled = b("snapshotEnabled", true)
         snapshotRetentionDays = i("snapshotRetentionDays", 30)
         keepDisplayAwake = b("keepDisplayAwake", true)
+        autoUnlockEnabled = b("autoUnlockEnabled", false)
+        autoUnlockMinutes = i("autoUnlockMinutes", 5)
         customBackgroundPath = UserDefaults.standard.string(forKey: "customBackgroundPath") ?? ""
         hotkeyEnabled = b("hotkeyEnabled", false)
         hotkeyKeyCode = i("hotkeyKeyCode", 37) // L
